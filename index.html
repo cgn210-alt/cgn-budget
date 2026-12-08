@@ -566,6 +566,11 @@ const ASTORE = window.ADJ_STORE || {
   remove(id){ const all = store.get("budget2027.adjlog", {}); delete all[id]; store.set("budget2027.adjlog", all); return Promise.resolve(); }
 };
 const ADJ = DATA.adjust;
+// Firebase는 빈 목록·빈 칸을 저장하지 않으므로 빠진 값을 채워 둔다
+if (ADJ) {
+  ADJ.rows = (ADJ.rows || []).map(r => Object.assign({ team: "", team_key: "", acct: "", desc1: "", amt1: 0, amt2: 0, diff: 0, kind: "", content: "", note: "" }, r));
+  if (ADJ.recon) { ADJ.recon.rest = (ADJ.recon.rest || []).map(r => Object.assign({ removed: [], added: [], adj: 0 }, r)); }
+}
 const SG = n => (n > 0 ? "+" : "") + W(n);
 const sgTd = n => `<td class="n ${n < 0 ? "minus" : n > 0 ? "plus" : ""}">${n ? SG(n) : "0"}</td>`;
 const pct = (a, b) => b ? ((a - b) / b * 100).toFixed(1) + "%" : "";
