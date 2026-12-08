@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>2027 경영관리실 예산 총괄</title>
-<meta name="description" content="예산 검토 결과 · 담당자별 · 월별 분석 · 집행 관리 (허용 계정 전용)">
+<meta name="description" content="예산 검토 결과 · 담당자별 · 월별 분석 · 집행 관리 · 예산 조정 (허용 계정 전용)">
 <meta property="og:title" content="2027 경영관리실 예산 총괄">
-<meta property="og:description" content="예산 검토 결과 · 담당자별 · 월별 분석 · 집행 관리 (허용 계정 전용)">
+<meta property="og:description" content="예산 검토 결과 · 담당자별 · 월별 분석 · 집행 관리 · 예산 조정 (허용 계정 전용)">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://cgn210-alt.github.io/cgn-budget/og.png?v=1">
 <meta property="og:image:width" content="1200">
@@ -131,6 +131,16 @@ details.acc>summary:hover{color:var(--accent)}
 .g-hist{font-size:12.5px;color:var(--muted);margin-top:26px}
 .g-hist li{margin:2px 0}
 .banner{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:9px 12px;font-size:12.5px;margin-bottom:12px}
+/* 예산 조정 */
+.minus{color:var(--it)} .plus{color:var(--bad)}
+.t-감액,.t-전액{background:var(--info-soft);color:var(--it)} .t-신규,.t-증액{background:var(--bad-soft);color:var(--bad)} .t-과목{background:var(--warn-soft);color:var(--warn)}
+.okline{font-size:12.5px;margin-top:8px} .okline.good{color:var(--ops)} .okline.bad{color:var(--bad)}
+.a-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:10px}
+.a-form label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+.a-form input,.a-form select,.a-form textarea{width:100%;font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.a-form .wide{grid-column:1/-1}
+.a-form textarea{min-height:56px;resize:vertical}
+.rc-d{font-size:12px;color:var(--muted);margin-top:3px}
 @media print{ header,nav,.g-top .btn,.no-print{display:none!important} .g-tbl td{font-size:11px} }
 @media (max-width:640px){ .scroll .tbl{min-width:720px} .grid .card .tbl{min-width:0} header{padding:14px 16px}
   nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:8px 10px;overflow:visible}
@@ -223,6 +233,7 @@ details.acc>summary:hover{color:var(--accent)}
   <button data-tab="month">월별 분석</button>
   <button data-tab="list">전체 명세</button>
   <button data-tab="exec">집행 관리</button>
+  <button data-tab="adjust">예산 조정</button>
   <button data-tab="guide">예산 지침</button>
 </nav>
 <main>
@@ -232,6 +243,7 @@ details.acc>summary:hover{color:var(--accent)}
   <section id="tab-month" class="hidden"></section>
   <section id="tab-list" class="hidden"></section>
   <section id="tab-exec" class="hidden"></section>
+  <section id="tab-adjust" class="hidden"></section>
   <section id="tab-guide" class="hidden"></section>
 </main>
 
@@ -544,6 +556,173 @@ function renderExec(){
   drawSum(); drawTbl();
 }
 
+// 예산 조정 — 1차 대비 조정 내역(제출 엑셀, DATA.adjust)과 조정 기록(직접 입력)
+// 웹 버전: window.ADJ_STORE = { canEdit, list() → Promise<{id: 기록}>, save(id|null, 기록) → Promise<id>, remove(id) → Promise }
+// PC용 파일: 이 브라우저(localStorage)에 저장
+const ASTORE = window.ADJ_STORE || {
+  canEdit: true,
+  list(){ return Promise.resolve(store.get("budget2027.adjlog", {})); },
+  save(id, v){ const all = store.get("budget2027.adjlog", {}); id = id || ("p" + Date.now()); all[id] = v; store.set("budget2027.adjlog", all); return Promise.resolve(id); },
+  remove(id){ const all = store.get("budget2027.adjlog", {}); delete all[id]; store.set("budget2027.adjlog", all); return Promise.resolve(); }
+};
+const ADJ = DATA.adjust;
+const SG = n => (n > 0 ? "+" : "") + W(n);
+const sgTd = n => `<td class="n ${n < 0 ? "minus" : n > 0 ? "plus" : ""}">${n ? SG(n) : "0"}</td>`;
+const pct = (a, b) => b ? ((a - b) / b * 100).toFixed(1) + "%" : "";
+const kindTag = k => k ? `<span class="tag t-${esc(k.split(" ")[0])}">${esc(k)}</span>` : "";
+const ADJ_KINDS = ["감액", "전액 삭감", "신규", "증액", "과목 변경", "기타"];
+const AL = { data: {}, editId: null };
+
+function renderAdjust(){
+  const el = $("tab-adjust");
+  let h = "";
+  if (ADJ) {
+    const rows = ADJ.rows, diff = ADJ.total2 - ADJ.total1;
+    const cnt = k => rows.filter(r => r.kind === k).length;
+    const match = ADJ.sum_diff === diff;
+    const tl = [...TEAMS, ...new Set(rows.map(r => r.team_key).filter(t => !TEAMS.includes(t)))];
+    h += `<div class="card muted" style="font-size:12.5px">제출 자료: ${esc(ADJ.file)} · ${esc(ADJ.dept)} · 작성 ${esc(ADJ.writer)} · ${esc(ADJ.date)}. 1차 신청과 달라진 항목만 적은 자료입니다.</div>
+    <div class="grid kpis" style="margin-top:12px">
+      <div class="card kpi"><div class="l">1차 신청 총액 (일반 예산)</div><div class="v">${W(ADJ.total1)}원</div></div>
+      <div class="card kpi"><div class="l">2차 신청 총액</div><div class="v">${W(ADJ.total2)}원</div><div class="s">${ADJ.total2 === ADJ.cur_total ? "지금 예산안 총액과 일치" : "지금 예산안 총액 " + W(ADJ.cur_total) + "원과 다름"}</div></div>
+      <div class="card kpi"><div class="l">조정액 (2차 − 1차)</div><div class="v ${diff < 0 ? "minus" : "plus"}">${SG(diff)}원</div><div class="s">조정률 ${pct(ADJ.total2, ADJ.total1)}</div></div>
+      <div class="card kpi"><div class="l">조정 항목</div><div class="v">${rows.length}건</div><div class="s">감액 ${cnt("감액")} · 전액 삭감 ${cnt("전액 삭감")} · 신규 ${cnt("신규")}${cnt("증액") ? " · 증액 " + cnt("증액") : ""}</div></div>
+    </div>
+    <div class="okline ${match ? "good" : "bad"}">${match ? "조정 내역 합계와 총액 조정액이 일치합니다." : `조정 내역 합계(${SG(ADJ.sum_diff)}원)와 총액 조정액(${SG(diff)}원)이 ${W(Math.abs(ADJ.sum_diff - diff))}원 다릅니다.`}</div>
+    <h2>팀별 조정</h2>
+    <div class="scroll" style="max-height:none"><table class="tbl"><tr><th>팀</th><th class="n">건수</th><th class="n">1차 금액</th><th class="n">2차 금액</th><th class="n">조정액</th></tr>
+      ${tl.filter(t => rows.some(r => r.team_key === t)).map(t => { const rs = rows.filter(r => r.team_key === t);
+        return `<tr>${teamTd(t)}<td class="n">${rs.length}</td><td class="n">${W(sum(rs.map(r => r.amt1)))}</td><td class="n">${W(sum(rs.map(r => r.amt2)))}</td>${sgTd(sum(rs.map(r => r.diff)))}</tr>`; }).join("")}
+      <tr class="tot"><td>합계</td><td class="n">${rows.length}</td><td class="n">${W(sum(rows.map(r => r.amt1)))}</td><td class="n">${W(sum(rows.map(r => r.amt2)))}</td>${sgTd(ADJ.sum_diff)}</tr></table></div>
+    <h2>1차 대비 조정 내역</h2>
+    <div class="row"><select id="aTeam"><option value="">전체 팀</option>${tl.filter(t => rows.some(r => r.team_key === t)).map(t => `<option>${esc(t)}</option>`).join("")}</select>
+      <select id="aKind"><option value="">전체 구분</option>${[...new Set(rows.map(r => r.kind).filter(Boolean))].map(k => `<option>${esc(k)}</option>`).join("")}</select>
+      <input type="search" id="aQ" placeholder="과목·내용 검색"><button class="btn" id="aCsv">CSV 내려받기</button><span class="muted" id="aCnt"></span></div>
+    <div class="scroll" id="aTbl"></div>
+    <p class="muted" style="font-size:12px;margin:6px 2px 0">구분 옆 '자동'은 제출 자료의 조정 구분 칸이 비어 있어 금액으로 채운 것입니다.</p>`;
+    if (ADJ.recon && ADJ.recon.rest.length) {
+      const rc = ADJ.recon, left = sum(rc.rest.map(r => r.left));
+      h += `<h2>조정 내역에 없는 차이 <span class="muted" style="font-weight:400">· ${esc(rc.prev_file)} 대비</span></h2>
+      <div class="card" style="font-size:13px">이전 예산안(${esc(rc.prev_file)}) 총액 ${W(rc.prev_total)}원과 1차 신청 총액 ${W(ADJ.total1)}원의 차이는 ${SG(ADJ.total1 - rc.prev_total)}원입니다.
+        팀·과목별로 이전 예산안과 지금 예산안을 비교하면 아래 ${rc.rest.length}건(합계 ${SG(left)}원)은 조정 내역에 적혀 있지 않습니다. 1차 신청 총액에 이미 반영된 것인지 확인해 보세요.</div>
+      <div class="scroll" style="max-height:none;margin-top:10px"><table class="tbl"><tr><th>팀</th><th>예산과목</th><th class="n">이전 예산안</th><th class="n">지금 예산안</th><th class="n">조정 내역 반영</th><th class="n">설명 안 된 차이</th><th>바뀐 내용</th></tr>
+        ${rc.rest.map(r => `<tr>${teamTd(r.team)}${nwTd(r.acct)}<td class="n">${W(r.prev)}</td><td class="n">${W(r.cur)}</td><td class="n">${r.adj ? SG(r.adj) : "-"}</td>${sgTd(r.left)}
+          <td class="desc">${r.removed.map(x => `<div class="rc-d">이전: ${esc(x.desc)} (${W(x.total)}원)</div>`).join("")}${r.added.map(x => `<div class="rc-d">지금: ${esc(x.desc)} (${W(x.total)}원)</div>`).join("")}</td></tr>`).join("")}
+      </table></div>`;
+    }
+  } else {
+    h += `<div class="card muted">제출된 조정 내역 자료가 없습니다. 아래 조정 기록에 직접 적을 수 있습니다.</div>`;
+  }
+  h += `<h2>조정 기록</h2>
+    <div class="card muted" style="font-size:12.5px">제출 이후 추가로 바뀐 예산(심의 결과, 최종 확정, 집행 중 변경 등)을 한 줄씩 기록합니다. ${SHARED ? (ASTORE.canEdit ? "기록은 서버에 저장되어 로그인한 모든 사람이 볼 수 있고, 마스터 계정만 쓰고 고칠 수 있습니다." : "기록은 마스터 계정만 쓰고 고칠 수 있습니다.") : "기록은 이 브라우저에만 저장됩니다. 공식 기록은 웹앱에서 하세요."}</div>
+    ${ASTORE.canEdit ? `<div class="card" style="margin-top:12px"><div class="a-form" id="aForm">
+      <div><label>날짜</label><input type="date" id="afAt"></div>
+      <div><label>단계</label><input type="text" id="afStage" list="afStages" placeholder="예: 3차 조정, 최종 확정"><datalist id="afStages"><option>2차 신청</option><option>심의 조정</option><option>최종 확정</option><option>집행 중 변경</option></datalist></div>
+      <div><label>팀</label><select id="afTeam">${TEAMS.map(t => `<option>${esc(t)}</option>`).join("")}<option>기타</option></select></div>
+      <div><label>예산과목</label><input type="text" id="afAcct" list="afAccts" placeholder="예: (판)복리후생비"><datalist id="afAccts">${[...new Set(ITEMS.map(o => o.acct))].sort().map(a => `<option>${esc(a)}</option>`).join("")}</datalist></div>
+      <div class="wide"><label>세부 예산 내용</label><input type="text" id="afDesc"></div>
+      <div><label>조정 전 금액(원)</label><input type="text" id="afA1" inputmode="numeric"></div>
+      <div><label>조정 후 금액(원)</label><input type="text" id="afA2" inputmode="numeric"></div>
+      <div><label>조정 구분</label><select id="afKind"><option value="">금액으로 자동</option>${ADJ_KINDS.map(k => `<option>${k}</option>`).join("")}</select></div>
+      <div><label>조정액</label><input type="text" id="afDiff" disabled></div>
+      <div class="wide"><label>조정 내용·사유</label><textarea id="afContent"></textarea></div>
+      <div class="wide"><label>비고</label><input type="text" id="afNote"></div>
+      <div class="wide row" style="margin:0"><button class="btn pri" id="afSave">기록 추가</button><button class="btn hidden" id="afCancel">수정 취소</button><span class="muted" id="afMsg"></span></div>
+    </div></div>` : ""}
+    <div class="row" style="margin-top:12px"><select id="alTeam"><option value="">전체 팀</option>${TEAMS.map(t => `<option>${esc(t)}</option>`).join("")}<option>기타</option></select>
+      <button class="btn" id="alCsv">기록 CSV 내려받기</button><span class="muted" id="alCnt"></span></div>
+    <div class="scroll" id="alTbl" style="max-height:none"></div>`;
+  el.innerHTML = h;
+
+  if (ADJ) {
+    let cur = [];
+    const draw = () => {
+      const t = $("aTeam").value, k = $("aKind").value, q = $("aQ").value.trim();
+      cur = ADJ.rows.filter(r => (!t || r.team_key === t) && (!k || r.kind === k) && (!q || (r.acct + r.desc1 + r.content + r.note).includes(q)));
+      $("aCnt").textContent = `${cur.length}건 · 조정액 ${SG(sum(cur.map(r => r.diff)))}원`;
+      $("aTbl").innerHTML = `<table class="tbl"><tr><th class="n">번호</th><th>팀</th><th>예산과목</th><th>1차 세부 예산 내용</th><th class="n">1차 금액</th><th class="n">2차 금액</th><th class="n">조정액</th><th class="n">조정률</th><th>구분</th><th>조정 내용</th><th>비고</th></tr>
+        ${cur.map(r => `<tr><td class="n">${esc(r.no ?? "")}</td>${teamTd(r.team)}${nwTd(r.acct)}<td class="desc">${r.desc1 ? esc(r.desc1) : '<span class="muted">-</span>'}</td>
+          <td class="n">${W(r.amt1)}</td><td class="n">${W(r.amt2)}</td>${sgTd(r.diff)}<td class="n muted">${r.amt1 ? pct(r.amt2, r.amt1) : ""}</td>
+          <td class="nw">${kindTag(r.kind)}${r.kind_auto ? ' <span class="muted" style="font-size:11px">자동</span>' : ""}</td><td class="desc">${esc(r.content)}</td><td>${esc(r.note)}</td></tr>`).join("")}
+        <tr class="tot"><td colspan="4">합계</td><td class="n">${W(sum(cur.map(r => r.amt1)))}</td><td class="n">${W(sum(cur.map(r => r.amt2)))}</td>${sgTd(sum(cur.map(r => r.diff)))}<td colspan="4"></td></tr></table>`;
+    };
+    $("aTeam").onchange = $("aKind").onchange = draw; $("aQ").oninput = draw;
+    $("aCsv").onclick = () => csvDown("2027_예산_1차대비_조정내역.csv",
+      ["번호","팀/프로그램명","예산과목","1차 세부 예산 내용","1차 금액","2차 금액","조정액","조정 구분","조정 내용","비고"],
+      cur.map(r => [r.no ?? "", r.team, r.acct, r.desc1, r.amt1, r.amt2, r.diff, r.kind, r.content, r.note]));
+    draw();
+  }
+  initAdjLog();
+}
+function csvDown(name, head, rows){
+  const csv = "﻿" + [head, ...rows].map(r => r.map(c => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"})); a.download = name; a.click();
+}
+const num = s => { const v = String(s || "").replace(/[^0-9-]/g, ""); return v === "" || v === "-" ? null : +v; };
+function autoKind(a1, a2){ if (a1 == null || a1 === 0) return a2 ? "신규" : ""; if (!a2) return "전액 삭감"; return a2 < a1 ? "감액" : a2 > a1 ? "증액" : ""; }
+async function initAdjLog(){
+  try { AL.data = (await ASTORE.list()) || {}; } catch(e) { AL.data = {}; $("alTbl").innerHTML = `<div class="card muted">조정 기록을 불러오지 못했습니다: ${esc(e.message || e)}</div>`; }
+  drawAdjLog();
+  $("alTeam").onchange = drawAdjLog;
+  $("alCsv").onclick = () => csvDown("2027_예산_조정기록.csv",
+    ["날짜","단계","팀","예산과목","세부 예산 내용","조정 전","조정 후","조정액","조정 구분","조정 내용·사유","비고","기록자","기록 시각"],
+    adjList().map(([, r]) => [r.at, r.stage, r.team, r.acct, r.desc, r.amt1 ?? "", r.amt2 ?? "", (r.amt2 || 0) - (r.amt1 || 0), r.kind, r.content, r.note, r.by, r.saved]));
+  if (!ASTORE.canEdit) return;
+  const f = id => $(id);
+  const reset = () => { AL.editId = null; ["afStage","afAcct","afDesc","afA1","afA2","afContent","afNote","afDiff"].forEach(i => f(i).value = ""); f("afKind").value = ""; f("afAt").value = today();
+    f("afSave").textContent = "기록 추가"; f("afCancel").classList.add("hidden"); };
+  const calc = () => { const a1 = num(f("afA1").value), a2 = num(f("afA2").value); f("afDiff").value = a2 == null && a1 == null ? "" : SG((a2 || 0) - (a1 || 0)); };
+  ["afA1","afA2"].forEach(i => f(i).oninput = calc);
+  ["afA1","afA2"].forEach(i => f(i).onblur = () => { const v = num(f(i).value); f(i).value = v == null ? "" : W(v); });
+  f("afCancel").onclick = reset;
+  f("afSave").onclick = async () => {
+    const a1 = num(f("afA1").value), a2 = num(f("afA2").value);
+    if (!f("afAcct").value.trim() && !f("afDesc").value.trim()) { f("afMsg").textContent = "예산과목이나 내용을 적어 주세요."; return; }
+    if (a2 == null) { f("afMsg").textContent = "조정 후 금액을 적어 주세요(전액 삭감은 0)."; return; }
+    const old = AL.editId ? AL.data[AL.editId] : null;
+    const rec = { at: f("afAt").value || today(), stage: f("afStage").value.trim(), team: f("afTeam").value, acct: f("afAcct").value.trim(), desc: f("afDesc").value.trim(),
+      amt1: a1, amt2: a2, kind: f("afKind").value || autoKind(a1, a2), kindAuto: !f("afKind").value, content: f("afContent").value.trim(), note: f("afNote").value.trim(),
+      by: old ? old.by : who(), saved: old ? old.saved : new Date().toISOString() };
+    if (old) { rec.edited = new Date().toISOString(); rec.editedBy = who(); }
+    f("afSave").disabled = true;
+    try { const id = await ASTORE.save(AL.editId, rec); AL.data[id] = rec; f("afMsg").textContent = old ? "고쳤습니다." : "기록했습니다."; reset(); drawAdjLog(); }
+    catch(e) { f("afMsg").textContent = "저장하지 못했습니다: " + (e.message || e); }
+    f("afSave").disabled = false;
+  };
+  reset();
+}
+function adjList(){
+  const t = $("alTeam").value;
+  return Object.entries(AL.data || {}).filter(([, r]) => r && (!t || r.team === t))
+    .sort((a, b) => String(b[1].at).localeCompare(String(a[1].at)) || String(b[1].saved).localeCompare(String(a[1].saved)));
+}
+function drawAdjLog(){
+  const list = adjList(), can = ASTORE.canEdit;
+  $("alCnt").textContent = `${list.length}건 · 조정액 ${SG(sum(list.map(([, r]) => (r.amt2 || 0) - (r.amt1 || 0))))}원`;
+  if (!list.length) { $("alTbl").innerHTML = `<div class="card muted" style="border:0">아직 기록이 없습니다.</div>`; return; }
+  $("alTbl").innerHTML = `<table class="tbl"><tr><th>날짜</th><th>단계</th><th>팀</th><th>예산과목</th><th>세부 예산 내용</th><th class="n">조정 전</th><th class="n">조정 후</th><th class="n">조정액</th><th>구분</th><th>조정 내용·사유</th><th>비고</th><th>기록</th>${can ? "<th></th>" : ""}</tr>
+    ${list.map(([id, r]) => `<tr><td class="nw">${esc(r.at || "")}</td><td class="nw">${esc(r.stage || "")}</td>${teamTd(r.team || "")}${nwTd(r.acct || "")}<td class="desc">${esc(r.desc || "")}</td>
+      <td class="n">${r.amt1 == null ? '<span class="muted">-</span>' : W(r.amt1)}</td><td class="n">${W(r.amt2 || 0)}</td>${sgTd((r.amt2 || 0) - (r.amt1 || 0))}
+      <td class="nw">${kindTag(r.kind)}</td><td class="desc">${esc(r.content || "")}</td><td>${esc(r.note || "")}</td>
+      <td class="nw muted" style="font-size:11.5px">${esc(r.by || "")}${r.edited ? "<br>수정 " + esc(String(r.edited).slice(0, 10)) : ""}</td>
+      ${can ? `<td class="nw"><button class="btn sm" data-ed="${esc(id)}">고치기</button> <button class="btn sm red" data-del="${esc(id)}">삭제</button></td>` : ""}</tr>`).join("")}
+    <tr class="tot"><td colspan="5">합계</td><td class="n">${W(sum(list.map(([, r]) => r.amt1 || 0)))}</td><td class="n">${W(sum(list.map(([, r]) => r.amt2 || 0)))}</td>${sgTd(sum(list.map(([, r]) => (r.amt2 || 0) - (r.amt1 || 0))))}<td colspan="${can ? 5 : 4}"></td></tr></table>`;
+  if (!can) return;
+  $("alTbl").querySelectorAll("[data-ed]").forEach(b => b.onclick = () => {
+    const r = AL.data[b.dataset.ed]; AL.editId = b.dataset.ed;
+    $("afAt").value = r.at || ""; $("afStage").value = r.stage || ""; $("afTeam").value = r.team || TEAMS[0]; $("afAcct").value = r.acct || ""; $("afDesc").value = r.desc || "";
+    $("afA1").value = r.amt1 == null ? "" : W(r.amt1); $("afA2").value = W(r.amt2 || 0); $("afKind").value = !r.kindAuto && ADJ_KINDS.includes(r.kind) ? r.kind : "";
+    $("afContent").value = r.content || ""; $("afNote").value = r.note || ""; $("afA1").oninput();
+    $("afSave").textContent = "고친 내용 저장"; $("afCancel").classList.remove("hidden"); $("afMsg").textContent = "";
+    $("aForm").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  $("alTbl").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    const r = AL.data[b.dataset.del];
+    if (!confirm(`'${r.acct || ""} ${r.desc || ""}' 기록을 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    try { await ASTORE.remove(b.dataset.del); delete AL.data[b.dataset.del]; drawAdjLog(); } catch(e) { alert("삭제하지 못했습니다: " + (e.message || e)); }
+  });
+}
+
 // 예산 지침 — 연도별로 보관하고 편집할 수 있음
 // 웹 버전: window.GUIDE_STORE = { canEdit, years() → Promise<[연도]>, load(연도) → Promise<지침|null>, save(연도, 지침) → Promise }
 // PC용 파일: 이 브라우저(localStorage)에 저장. 기본값은 자료에 들어 있는 지침(DATA.guide)
@@ -705,7 +884,7 @@ function drawGuideEdit(){
   });
 }
 
-renderDash(); renderReview(); renderOwner(); renderMonth(); renderList(); renderExec(); renderGuide();
+renderDash(); renderReview(); renderOwner(); renderMonth(); renderList(); renderExec(); renderAdjust(); renderGuide();
 uiRestore();
 // 주소의 #탭 → 마지막으로 보던 탭 순서로 시작. 첫 화면도 방문 기록에 넣어 두어야 뒤로 가기로 돌아올 수 있음
 const startTab = location.hash.slice(1) || store.get("budget2027.tab", "dash");
@@ -755,6 +934,16 @@ function start(data, exec) {
     },
     load: function (y) { return db.ref("budget/years/" + y + "/guide").once("value").then(function (s) { return s.val(); }); },
     save: function (y, g) { return db.ref("budget/years/" + y + "/guide").set(g); }
+  };
+  // 예산 조정 기록: budget/years/<연도>/adjust_log/<번호> (규칙: 허용 계정 읽기, 마스터만 쓰기). 자료 올리기와는 따로 보관됨
+  window.ADJ_STORE = {
+    canEdit: isMaster,
+    list: function () { return db.ref(BASE + "/adjust_log").once("value").then(function (s) { return s.val() || {}; }); },
+    save: function (id, v) {
+      var r = id ? db.ref(BASE + "/adjust_log/" + id) : db.ref(BASE + "/adjust_log").push();
+      return r.set(v).then(function () { return r.key; });
+    },
+    remove: function (id) { return db.ref(BASE + "/adjust_log/" + id).remove(); }
   };
   screen("appScreen");
   var s = document.createElement("script");
