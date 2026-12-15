@@ -193,6 +193,7 @@ details.acc>summary:hover{color:var(--accent)}
   .ab-btns .btn{width:100%;padding:9px 8px}
 }
 </style>
+<script src="https://cgn210-alt.github.io/updated.js"></script>
 </head>
 <body>
 <div id="setupScreen" class="gate hidden"><h1>설정이 필요합니다</h1><p>firebase-config.js에 Firebase 설정값을 넣어야 합니다. README.md를 참고하세요.</p></div>
@@ -918,14 +919,20 @@ function signIn() {
   });
 }
 
+// 마스터가 저장할 때마다 최종 수정 시각을 남긴다(budget/years/<연도>/updatedAt, 하단 '최종 수정' 표시용)
+function touch(r) {
+  var t = Date.now();
+  db.ref(BASE + "/updatedAt").set(t).then(function () { cgnUpdated(t); }).catch(function () {});
+  return r;
+}
 function start(data, exec) {
   if (started) { location.reload(); return; }
   started = true;
   window.BUDGET_DATA = data;
   window.EXEC_STORE = {
     data: exec || {},
-    set: function (k, v) { return db.ref(BASE + "/exec/" + k).set(v).catch(function (e) { alert("저장하지 못했습니다: " + e.message); }); },
-    replace: function (o) { return db.ref(BASE + "/exec").set(o).catch(function (e) { alert("저장하지 못했습니다: " + e.message); }); }
+    set: function (k, v) { return db.ref(BASE + "/exec/" + k).set(v).then(touch).catch(function (e) { alert("저장하지 못했습니다: " + e.message); }); },
+    replace: function (o) { return db.ref(BASE + "/exec").set(o).then(touch).catch(function (e) { alert("저장하지 못했습니다: " + e.message); }); }
   };
   window.CURRENT_USER = me.email;
   // 예산 지침: budget/years/<연도>/guide (규칙: 허용 계정 읽기, 마스터만 쓰기)
@@ -938,7 +945,7 @@ function start(data, exec) {
       })).then(function (r) { return r.filter(Boolean); });
     },
     load: function (y) { return db.ref("budget/years/" + y + "/guide").once("value").then(function (s) { return s.val(); }); },
-    save: function (y, g) { return db.ref("budget/years/" + y + "/guide").set(g); }
+    save: function (y, g) { return db.ref("budget/years/" + y + "/guide").set(g).then(touch); }
   };
   // 예산 조정 기록: budget/years/<연도>/adjust_log/<번호> (규칙: 허용 계정 읽기, 마스터만 쓰기). 자료 올리기와는 따로 보관됨
   window.ADJ_STORE = {
@@ -946,9 +953,9 @@ function start(data, exec) {
     list: function () { return db.ref(BASE + "/adjust_log").once("value").then(function (s) { return s.val() || {}; }); },
     save: function (id, v) {
       var r = id ? db.ref(BASE + "/adjust_log/" + id) : db.ref(BASE + "/adjust_log").push();
-      return r.set(v).then(function () { return r.key; });
+      return r.set(v).then(touch).then(function () { return r.key; });
     },
-    remove: function (id) { return db.ref(BASE + "/adjust_log/" + id).remove(); }
+    remove: function (id) { return db.ref(BASE + "/adjust_log/" + id).remove().then(touch); }
   };
   screen("appScreen");
   var s = document.createElement("script");
@@ -1001,7 +1008,7 @@ function uploadData(input) {
                      (rm.lost ? "\n" + rm.lost + "건은 맞는 항목이 없어 옮기지 못합니다(서버 백업에는 남음)." : "");
       if (!confirm(msg + "\n\n계속할까요?")) return;
       j.uploadedAt = new Date().toISOString(); j.uploadedBy = me.email;
-      var up = { data: j };
+      var up = { data: j, updatedAt: Date.now() };
       if (rm) { up.exec = rm.exec; up["exec_backup/" + Date.now()] = exec; }
       return db.ref(BASE).update(up).then(function () { alert("올렸습니다."); location.reload(); });
     });
@@ -1067,6 +1074,8 @@ function addAcct(ev) {
       el("adminBar").classList.toggle("hidden", !isMaster);
       if (!data) { if (isMaster) screen("emptyScreen"); else { el("deniedEmail").textContent = u.email; screen("deniedScreen"); } return; }
       if (data.uploadedAt) el("dataStamp").textContent = "자료 갱신 " + new Date(data.uploadedAt).toLocaleString("ko-KR", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      if (data.uploadedAt) cgnUpdated(data.uploadedAt);
+      db.ref(BASE + "/updatedAt").once("value").then(function (s) { if (s.val()) cgnUpdated(s.val()); }).catch(function () {});
       start(data, r[1].val());
     }).catch(function () { el("deniedEmail").textContent = u.email; screen("deniedScreen"); });
   });
